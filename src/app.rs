@@ -103,16 +103,7 @@ impl ProbeApp {
         renderer.upload_text(&text);
 
         if let Err(error) = renderer.render() {
-            log::warn!("surface presentation failed: {error:?}");
-            if matches!(
-                error,
-                wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated
-            ) {
-                if let Some(window) = &self.window {
-                    renderer.resize(window.inner_size());
-                    window.request_redraw();
-                }
-            }
+            log::warn!("surface presentation failed: {error}");
         }
     }
 
