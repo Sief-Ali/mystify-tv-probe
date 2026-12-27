@@ -4,7 +4,7 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{Window, WindowAttributes},
 };
 
@@ -189,6 +189,20 @@ impl ApplicationHandler<UserEvent> for ProbeApp {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed =>
             {
+                match &event.logical_key {
+                    Key::Named(NamedKey::BrowserBack)
+                    | Key::Named(NamedKey::Escape)
+                    | Key::Named(NamedKey::Backspace) => {
+                        event_loop.exit();
+                        return;
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        self.activate_selected();
+                        return;
+                    }
+                    _ => {}
+                }
+
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::ArrowLeft)
                     | PhysicalKey::Code(KeyCode::ArrowUp) => {
@@ -200,11 +214,7 @@ impl ApplicationHandler<UserEvent> for ProbeApp {
                         self.selected_action = 1;
                         self.request_redraw();
                     }
-                    PhysicalKey::Code(KeyCode::Enter)
-                    | PhysicalKey::Code(KeyCode::NumpadEnter)
-                    | PhysicalKey::Code(KeyCode::Space) => self.activate_selected(),
-                    PhysicalKey::Code(KeyCode::Escape)
-                    | PhysicalKey::Code(KeyCode::Backspace) => event_loop.exit(),
+                    PhysicalKey::Code(KeyCode::Space) => self.activate_selected(),
                     _ => {}
                 }
             }
