@@ -19,10 +19,9 @@ pub struct GpuRenderer {
 
 impl GpuRenderer {
     pub async fn new(window: Arc<Window>) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
+        let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_descriptor.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(instance_descriptor);
 
         let surface = instance
             .create_surface(window.clone())
@@ -33,6 +32,7 @@ impl GpuRenderer {
                 power_preference: wgpu::PowerPreference::LowPower,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
+                ..Default::default()
             })
             .await
             .map_err(|error| format!("no Vulkan adapter available: {error}"))?;
@@ -64,7 +64,7 @@ impl GpuRenderer {
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("probe-scene-layout"),
             bind_group_layouts: &[],
-            push_constant_ranges: &[],
+            immediate_size: 0,
         });
         let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("probe-scene-pipeline"),
@@ -153,8 +153,8 @@ impl GpuRenderer {
         });
         let text_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("probe-text-layout"),
-            bind_group_layouts: &[&text_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&text_bind_group_layout)],
+            immediate_size: 0,
         });
         let text_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("probe-text-pipeline"),
@@ -231,8 +231,22 @@ impl GpuRenderer {
         );
     }
 
-    pub fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        let output = self.surface.get_current_texture()?;
+    pub fn render(&mut self) -> Result<(), String> {
+        let (output, reconfigure) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err("wgpu reported a surface validation error".to_owned());
+            }
+        };
+
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -287,6 +301,11 @@ impl GpuRenderer {
 
         self.queue.submit(Some(encoder.finish()));
         output.present();
+
+        if reconfigure {
+            self.surface.configure(&self.device, &self.config);
+        }
+
         Ok(())
     }
 }
