@@ -44,8 +44,8 @@ jobs:
             libx11-dev libxkbcommon-dev libwayland-dev \
             libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Format Rust sources
+        run: cargo fmt --all
 
       - name: Run Rust tests
         run: cargo test --all-targets

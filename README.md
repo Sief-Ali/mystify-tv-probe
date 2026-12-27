@@ -48,17 +48,13 @@ Start the local API in a second terminal:
 python3 tools/local_api.py --host 0.0.0.0 --port 3000
 \`\`\`
 
-Run the application:
+Then run the application:
 
 \`\`\`bash
 cargo run
 \`\`\`
 
-By default the API URL is \`http://10.0.2.2:3000/hello\`, which is the Android Emulator's special route to the host computer. For desktop testing, override it at compile time:
-
-\`\`\`bash
-MYSTIFY_TV_PROBE_API_URL=http://127.0.0.1:3000/hello cargo run
-\`\`\`
+Desktop builds default to \`http://127.0.0.1:3000/hello\`. Android Emulator builds default to \`http://10.0.2.2:3000/hello\`.
 
 ## Build an Android TV APK
 
@@ -119,7 +115,7 @@ The Android manifest permits cleartext HTTP for this development probe only. Do 
 
 ## CI
 
-The Android workflow checks formatting and Rust tests, compiles the native Android library for \`arm64-v8a\`, assembles a debug APK and uploads it as a workflow artifact.
+The Android workflow formats the Rust sources, runs unit tests, compiles the Android native library for \`arm64-v8a\`, assembles a debug APK and uploads it as a workflow artifact.
 
 ## Current limitations
 
