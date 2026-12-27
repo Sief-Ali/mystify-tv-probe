@@ -107,7 +107,11 @@ impl GpuRenderer {
             view_formats: &[],
         });
         let text_view = text_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let text_sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let text_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let text_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("probe-text-bind-group-layout"),
