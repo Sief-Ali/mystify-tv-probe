@@ -1,0 +1,231 @@
+name: Publish Android TV release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing stable tag to validate and publish (for example v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+
+concurrency:
+  group: mystify-tv-release-${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify stable tag and production branch
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out source and release history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate semantic version and main branch ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Stable releases must use vMAJOR.MINOR.PATCH tags (for example v0.1.0)."
+            exit 1
+          fi
+
+          tag_version="$(printf '%s' "$RELEASE_TAG" | cut -c2-)"
+          version_file="$(tr -d '[:space:]' < VERSION)"
+          cargo_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+
+          echo "Tag:     $tag_version"
+          echo "VERSION: $version_file"
+          echo "Cargo:   $cargo_version"
+
+          test "$tag_version" = "$version_file"
+          test "$tag_version" = "$cargo_version"
+
+          git fetch origin main:refs/remotes/origin/main
+          git fetch origin --tags --force
+
+          if ! git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}" >/dev/null 2>&1; then
+            echo "::error::The requested release tag does not exist in the repository."
+            exit 1
+          fi
+
+          tag_commit="$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")"
+          if ! git merge-base --is-ancestor "$tag_commit" origin/main; then
+            echo "::error::Refusing to publish a tag whose commit is not merged into main."
+            exit 1
+          fi
+
+  build-android:
+    name: Build and sign Android ARM64 packages
+    needs: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android platform and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libx11-dev libxkbcommon-dev libwayland-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev
+
+      - name: Verify Android signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "$(printenv "$name")" ]]; then
+              echo "::error::Missing repository Actions secret: $name. Follow docs/releasing.md to configure Android signing."
+              exit 1
+            fi
+          done
+
+          keystore="$RUNNER_TEMP/mystify-tv-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+
+      - name: Run Rust tests
+        run: cargo test --all-targets
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Android ARM64 native library
+        env:
+          MYSTIFY_TV_PROBE_API_URL: ${{ vars.MYSTIFY_TV_PROBE_API_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$MYSTIFY_TV_PROBE_API_URL" ]]; then
+            MYSTIFY_TV_PROBE_API_URL="$MYSTIFY_TV_PROBE_API_URL" \
+              cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
+          else
+            cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build signed APK and Android App Bundle
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle -p android :app:assembleRelease :app:bundleRelease
+
+      - name: Verify and prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          aab="android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$apk"
+          test -s "$aab"
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+
+          mkdir -p release-assets
+          cp "$apk" "release-assets/Mystify-TV-Probe-$RELEASE_TAG-android-arm64.apk"
+          cp "$aab" "release-assets/Mystify-TV-Probe-$RELEASE_TAG-android-arm64.aab"
+          (
+            cd release-assets
+            sha256sum *.apk *.aab > SHA256SUMS
+          )
+          ls -lh release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mystify-tv-${{ env.RELEASE_TAG }}-android-arm64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-android
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out release notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Download signed Android packages
+        uses: actions/download-artifact@v4
+        with:
+          name: mystify-tv-${{ env.RELEASE_TAG }}-android-arm64
+          path: release-assets
+
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "release-assets/Mystify-TV-Probe-$RELEASE_TAG-android-arm64.apk"
+          test -s "release-assets/Mystify-TV-Probe-$RELEASE_TAG-android-arm64.aab"
+          test -s "release-assets/SHA256SUMS"
+          (cd release-assets && sha256sum --check SHA256SUMS)
+
+      - name: Create or update the stable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Mystify TV Probe $RELEASE_TAG"
+          notes_file=".github/release-notes.md"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$notes_file"
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --title "$title" \
+              --verify-tag \
+              --notes-file "$notes_file"
+          fi

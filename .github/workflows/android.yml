@@ -2,7 +2,7 @@ name: Android TV probe
 
 on:
   push:
-    branches: [main, development]
+    branches: [main]
   pull_request:
     branches: [main, development]
   workflow_dispatch:
@@ -10,9 +10,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
+    name: Test Rust and package Android debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -72,6 +78,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mystify-tv-probe-debug
+          name: mystify-tv-probe-debug-arm64
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
