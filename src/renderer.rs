@@ -300,7 +300,7 @@ impl GpuRenderer {
         }
 
         self.queue.submit(Some(encoder.finish()));
-        output.present();
+        self.queue.present(output);
 
         if reconfigure {
             self.surface.configure(&self.device, &self.config);
