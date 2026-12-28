@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.application'
+}
+
+def versionFile = rootProject.file("../VERSION")
+if (!versionFile.exists()) {
+    throw new GradleException("The repository VERSION file is missing.")
+}
+
+def appVersion = versionFile.text.trim()
+def versionParts = appVersion.tokenize('.')
+if (versionParts.size() != 3 || versionParts.any { !(it ==~ /[0-9]+/) }) {
+    throw new GradleException("VERSION must use MAJOR.MINOR.PATCH.")
+}
+
+def major = versionParts[0].toInteger()
+def minor = versionParts[1].toInteger()
+def patch = versionParts[2].toInteger()
+if (major > 2147 || minor > 999 || patch > 999) {
+    throw new GradleException("VERSION components exceed the Android versionCode encoding limits.")
+}
+def appVersionCode = major * 1000000 + minor * 1000 + patch
+
+def signingStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def signingStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def signingKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+def signingKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+
+android {
+    namespace 'dev.sief.mystifytvprobe'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'dev.sief.mystifytvprobe'
+        minSdk 26
+        targetSdk 35
+        versionCode appVersionCode
+        versionName appVersion
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+
+    if (signingStorePath) {
+        signingConfigs {
+            release {
+                storeFile file(signingStorePath)
+                storePassword signingStorePassword
+                keyAlias signingKeyAlias
+                keyPassword signingKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingStorePath) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
